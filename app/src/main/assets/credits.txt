@@ -1,0 +1,9 @@
+Transitions from the GL Transitions collection, by its contributors, MIT licence.
+Icons: Material Symbols by Google, Apache 2.0.
+Type: Mona Sans by GitHub, SIL Open Font Licence, and the caption fonts listed in the source code, OFL or Apache 2.0.
+Cutout: selfie segmentation model by Google MediaPipe, Apache 2.0.
+English captions: Parakeet by NVIDIA, CC BY 4.0. Changed to a smaller number format.
+Other languages: Omnilingual ASR by Meta, Apache 2.0.
+Noise removal: DPDFNet by Ceva, Apache 2.0.
+Running the models: ONNX Runtime by Microsoft, MIT licence.
+Effects, filters, sounds, text looks and everything else are original.
