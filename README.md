@@ -75,7 +75,7 @@ Without a signing key the build uses your debug key, which is fine for trying it
 signing=/path/to/keystore.properties
 ```
 
-That file holds `storeFile`, `storePassword`, `keyAlias` and `keyPassword`.
+That file holds `storeFile`, `storePassword`, `keyAlias` and `keyPassword`. The key itself can sit next to it, named by `storeFile`.
 
 To publish a version, raise the number in `app/build.gradle.kts`, describe it in `CHANGELOG.md`, commit, and run `tools/release.sh`. It tests, builds, checks the signature and publishes. Making a release on GitHub by hand and attaching the APK works too, as long as the tag is the version, like `v1.2.0`. Phones pick it up from there.
 

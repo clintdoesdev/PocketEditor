@@ -12,9 +12,9 @@ val version = (findProperty("release") as String?) ?: "1.0.0"
 val repo = "https://github.com/clintdoesdev/PocketEditor"
 
 /** Signing details live outside the repository. local.properties holds only the path to them. */
-val signing: Properties? = rootProject.file("local.properties").takeIf { it.exists() }
-    ?.let { f -> Properties().apply { f.inputStream().use(::load) }.getProperty("signing") }
-    ?.let(::File)?.takeIf { it.exists() }?.let { f -> Properties().apply { f.inputStream().use(::load) } }
+val signingFile: File? = rootProject.file("local.properties").takeIf { it.exists() }
+    ?.let { f -> Properties().apply { f.inputStream().use(::load) }.getProperty("signing") }?.let(::File)?.takeIf { it.exists() }
+val signing: Properties? = signingFile?.let { f -> Properties().apply { f.inputStream().use(::load) } }
 
 android {
     namespace = "dev.clintdoes.pocketeditor"
@@ -33,7 +33,7 @@ android {
     }
     signingConfigs {
         if (signing != null) create("release") {
-            storeFile = File(signing.getProperty("storeFile")); storePassword = signing.getProperty("storePassword")
+            storeFile = signingFile!!.resolveSibling(signing.getProperty("storeFile")); storePassword = signing.getProperty("storePassword")
             keyAlias = signing.getProperty("keyAlias"); keyPassword = signing.getProperty("keyPassword")
         }
     }
