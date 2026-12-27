@@ -30,13 +30,11 @@ object Edits {
 
     /**
      * Keeps text, overlays and sounds with the picture they were placed on when the main track changes.
-     * Each one is anchored to the clip under its start.
+     * Each one goes with the clip it covers most of. Layers over the whole video keep covering all of it.
      */
     fun relink(old: Project, new: Project): Project {
         if (old.main.isEmpty() || old.main == new.main) return new
-        fun shift(at: Long): Long {
-            if (at >= old.totalMs) return (at + new.totalMs - old.totalMs).coerceAtLeast(0)
-            val i = old.main.indices.last { old.startOf(it) <= at }
+        fun shift(at: Long, i: Int): Long {
             val c = old.main[i]
             val src = c.time.srcAt((at - old.startOf(i)).toDouble())
             val same = new.main.withIndex().filter { (_, n) -> n.id == c.id || n.media.uri == c.media.uri }
@@ -47,10 +45,42 @@ object Edits {
             if (j == null) return minOf(new.main.indices.firstOrNull { new.main[it].id == old.main.getOrNull(i + 1)?.id }?.let { new.startOf(it) } ?: new.totalMs, maxOf(0, new.totalMs - MIN_MS)).coerceAtLeast(0)
             return new.startOf(j) + new.main[j].time.localAt(src).roundToLong()
         }
+        fun along(at: Long, end: Long): Long {
+            if (at >= old.totalMs) return (at + new.totalMs - old.totalMs).coerceAtLeast(0)
+            val i = old.main.indices.reversed().maxBy { minOf(end, old.startOf(it) + old.main[it].lenMs) - maxOf(at, old.startOf(it)) }
+            val from = maxOf(at, old.startOf(i))
+            return (at + shift(from, i) - from).coerceAtLeast(0)
+        }
+        fun whole(at: Long, end: Long) = at <= 60 && end >= old.totalMs - 60
+        // With a single clip there is no telling a title on that clip from a title over everything, except for these two.
+        fun always(l: Layer) = l is ShapeLayer && l.kind == ShapeKind.PROGRESS || l is LookLayer && l.look.fx.isEmpty()
         return new.copy(
-            layers = spread(new.layers.map { if (it.locked) it else it.shiftTo(shift(it.atMs)) }),
-            audio = new.audio.map { a -> if (a.locked || a.kind == AudioKind.MUSIC) a else a.copy(atMs = shift(a.atMs)) },
+            layers = spread(new.layers.map { l -> if (l.locked) l else if (whole(l.atMs, l.endMs) && (old.main.size > 1 || always(l))) l.shiftTo(0).lengthTo(new.totalMs) else l.shiftTo(along(l.atMs, l.endMs)) }),
+            audio = new.audio.map { a -> if (a.locked || a.kind == AudioKind.MUSIC || old.main.size > 1 && whole(a.atMs, a.endMs)) a else a.copy(atMs = along(a.atMs, a.endMs)) },
+            captions = follow(old, new),
         )
+    }
+
+    /** Moves every caption with the words it was written from. Words that were cut out of the footage go with it. */
+    private fun follow(old: Project, new: Project): List<Caption> {
+        if (new.captions.isEmpty()) return new.captions
+        fun word(w: Word): Word? {
+            val i = old.main.indices.lastOrNull { old.startOf(it) <= w.startMs } ?: return null
+            val c = old.main[i]
+            val from = c.time.srcAt((w.startMs - old.startOf(i)).toDouble())
+            val to = c.time.srcAt((w.endMs - old.startOf(i)).toDouble())
+            fun holds(n: Clip) = from >= n.inMs - 1 && from < n.outMs
+            val j = new.main.indices.firstOrNull { new.main[it].id == c.id && holds(new.main[it]) } ?: new.main.indices.firstOrNull { new.main[it].media.uri == c.media.uri && holds(new.main[it]) } ?: return null
+            val n = new.main[j]
+            val a = new.startOf(j) + n.time.localAt(from).roundToLong()
+            return w.copy(startMs = a, endMs = maxOf(a + 60, new.startOf(j) + n.time.localAt(to).roundToLong()))
+        }
+        return new.captions.flatMap { cap ->
+            // Words that end up far apart, or in another order, become separate captions.
+            val runs = ArrayList<ArrayList<Word>>()
+            for (w in cap.words.mapNotNull(::word)) { val last = runs.lastOrNull()?.last(); if (last == null || w.startMs < last.startMs || w.startMs - last.endMs > 1500) runs += arrayListOf(w) else runs.last() += w }
+            runs.mapIndexed { k, r -> Caption(if (k == 0) cap.id else newId(), r) }
+        }.sortedBy { it.atMs }
     }
 
     // ---- layers ----
@@ -250,7 +280,9 @@ object Edits {
         val at = p.startOf(i)
         val c = p.main[i].copy(transition = null, place = p.main[i].place.copy(scale = .5f))
         val q = relink(p, p.copy(main = p.main.filter { it.id != id }))
-        return add(q, Overlay(c, at.coerceAtMost((q.totalMs - MIN_MS).coerceAtLeast(0))))
+        // The clip plays on where it was, so what is said in it stays too.
+        val said = p.captions.filter { it.atMs >= at && it.atMs < at + p.main[i].lenMs }
+        return add(q.copy(captions = (q.captions + said).sortedBy { it.atMs }), Overlay(c, at.coerceAtMost((q.totalMs - MIN_MS).coerceAtLeast(0))))
     }
 
     fun toMain(p: Project, id: String): Project {

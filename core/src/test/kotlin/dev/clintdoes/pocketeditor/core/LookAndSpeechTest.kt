@@ -47,6 +47,28 @@ class LookAndSpeechTest {
         assertEquals(c[0].words[1].startMs, Speech.retext(c[0], c[0].text.replace("this", "that"))!!.words[1].startMs)
     }
 
+    @Test fun phrasesReadWell() {
+        fun lines(t: String, max: Int = 4) = Speech.phrases(t.split(" ").mapIndexed { i, x -> Word(x, i * 300L, i * 300L + 280) }, max).map { it.text }
+        assertEquals(listOf("Three days", "on the coast."), lines("Three days on the coast."))
+        assertEquals(listOf("One phone", "and no laptop."), lines("One phone and no laptop."))
+        assertEquals(listOf("On the second", "day we climbed", "the paper hills."), lines("On the second day we climbed the paper hills."))
+        assertEquals(listOf("What a trip."), lines("What a trip."))
+        assertEquals(listOf("Yes.", "Of course."), lines("Yes. Of course."))
+        for (max in 1..9) for (l in lines("Then we drove home through the city at night, and nobody said a word until we saw the lights.", max)) assertTrue(l, l.split(" ").size <= max)
+        // A long pause always starts a new line.
+        assertEquals(2, Speech.phrases(listOf(Word("wait", 0, 300), Word("here", 1200, 1500)), 4).size)
+    }
+
+    @Test fun fillersLeaveCleanSentences() {
+        val w = listOf(Word("Um,", 0, 200), Word("this", 200, 400), Word("is", 400, 500), Word("uh", 500, 700), Word("it.", 700, 900))
+        assertEquals("This is it.", Speech.withoutFillers(w).joinToString(" ") { it.text })
+    }
+
+    @Test fun aLateFullStopDoesNotStretchTheWord() {
+        val s = Speech.settle(listOf(Word("What", 1000, 1200), Word("trip.", 1400, 4300)), 60)
+        assertTrue("${s[1]}", s[1].endMs - s[1].startMs in 300..1200); assertEquals(s[1].startMs, s[0].endMs)
+    }
+
     @Test fun dftMatchesDefinition() {
         val n = 960; val re = FloatArray(n) { sin(it * .37f) + .3f * sin(it * 1.9f) }; val im = FloatArray(n); val a = re.copyOf(); val b = im.copyOf(); val d = Dft(n); d.run(a, b, false)
         for (k in listOf(0, 1, 57, 290, 481)) { var x = 0.0; var y = 0.0; for (i in 0 until n) { x += re[i] * kotlin.math.cos(2 * PI * k * i / n); y -= re[i] * sin(2 * PI * k * i / n) }; assertEquals(x, a[k].toDouble(), .02); assertEquals(y, b[k].toDouble(), .02) }

@@ -32,6 +32,27 @@ class EditsTest {
         assertEquals(300, short.lapAfter(0))
     }
 
+    @Test fun captionsFollowWhatWasSaid() {
+        fun say(id: String, vararg w: Pair<String, Long>) = Caption(id, w.map { (t, at) -> Word(t, at, at + 300) })
+        // "one two" is said in a, "three four" in b, "five" in c.
+        val q = p.copy(captions = listOf(say("x", "one" to 1_000L, "two" to 1_400L), say("y", "three" to 5_000L, "four" to 5_400L), say("z", "five" to 10_000L)))
+        fun times(r: Project) = r.captions.flatMap { it.words }.associate { it.text to it.startMs }
+        // A transition pulls everything after it earlier.
+        val t = Edits.relink(q, q.copy(main = listOf(a.copy(transition = Transition("Fade", 1_000)), b, c)))
+        assertEquals(mapOf("one" to 1_000L, "two" to 1_400L, "three" to 4_000L, "four" to 4_400L, "five" to 9_000L), times(t))
+        // Cutting the first 1.2 seconds of a takes "one" with it and moves the rest.
+        assertEquals(mapOf("two" to 200L, "three" to 3_800L, "four" to 4_200L, "five" to 8_800L), times(Edits.trim(q, "a", Edge.START, 1_200)))
+        // Playing b at double speed halves the distance between its words.
+        val fast = times(Edits.editClip(q, "b") { it.copy(speed = 2f) }); assertEquals(4_500L, fast["three"]); assertEquals(4_700L, fast["four"]); assertEquals(7_500L, fast["five"])
+        // Moving c to the front brings its caption along, still in order.
+        val m = Edits.moveMain(q, "c", 0); assertEquals(1_000L, times(m)["five"]); assertEquals(m.captions.map { it.atMs }.sorted(), m.captions.map { it.atMs })
+        // A deleted clip takes its captions, an overlay keeps them where they were.
+        assertEquals(setOf("one", "two", "five"), times(Edits.remove(q, "b")).keys)
+        assertEquals(5_000L, times(Edits.toOverlay(q, "b"))["three"])
+        // Splitting changes nothing.
+        assertEquals(times(q), times(Edits.split(q, "b", 5_200)!!))
+    }
+
     @Test fun splitKeepsEveryFrame() {
         val q = Edits.split(p, "b", 5_500)!!
         assertEquals(4, q.main.size); assertEquals(p.totalMs, q.totalMs)
@@ -75,6 +96,18 @@ class EditsTest {
         assertEquals(mapOf("on a" to 11_000L, "on b" to 1_000L, "on c" to 6_000L), at(Edits.moveMain(q, "a", 2)).let { mapOf("on a" to it["on a"], "on b" to it["on b"], "on c" to it["on c"]) })
         assertEquals(2_500L, at(Edits.editClip(q, "b") { it.copy(speed = 2f) })["on b"]!! - 2_000L)
         assertEquals(q.layers.map { it.atMs }, Edits.split(q, "b", 5_500)!!.layers.map { it.atMs })
+    }
+
+    @Test fun wholeVideoLayersStayWhole() {
+        val q = p.copy(layers = listOf(ShapeLayer("bar", ShapeKind.PROGRESS, 0, 14_000, 1), text("mark", 0, 14_000, 2), text("on a", 1_000, 500)))
+        for (r in listOf(Edits.moveMain(q, "a", 2), Edits.remove(q, "b"), Edits.trim(q, "a", Edge.START, 1_000), Edits.insert(q, listOf(a.copy(id = "new")), 1)))
+            for (id in listOf("bar", "mark")) assertEquals(0L to r.totalMs, r.layer(id)!!.let { it.atMs to it.lenMs })
+        // On a single clip only things that are always about the whole video grow with it.
+        val one = Project(main = listOf(a), layers = listOf(ShapeLayer("bar", ShapeKind.PROGRESS, 0, 4_000, 1), text("title", 0, 4_000)))
+        val two = Edits.insert(one, listOf(b), 1)
+        assertEquals(9_000, two.layer("bar")!!.lenMs); assertEquals(4_000, two.layer("title")!!.lenMs)
+        // Across a cut, a title goes with the clip it covers most of.
+        assertEquals(0, Edits.moveMain(p.copy(layers = listOf(text("t", 3_800, 2_000))), "a", 1).layer("t")!!.atMs)
     }
 
     @Test fun lanesNeverCollide() {

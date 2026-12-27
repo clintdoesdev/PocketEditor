@@ -1,5 +1,6 @@
 package dev.clintdoes.pocketeditor.core
 
+import kotlin.math.ceil
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -126,29 +127,49 @@ object Speech {
         val s = words.map { it.copy(startMs = max(0L, it.startMs - leadMs)) }.sortedBy { it.startMs }
         return s.mapIndexed { i, w ->
             val next = s.getOrNull(i + 1)?.startMs ?: Long.MAX_VALUE
-            val natural = w.endMs + 180
+            // A full stop is often heard long after the word, once it has gone quiet. No word takes that long to say.
+            val natural = min(w.endMs + 180, w.startMs + 700 + 90L * w.text.length)
             w.copy(endMs = min(next, if (next - natural < 260) next else natural).coerceAtLeast(w.startMs + 60))
         }
     }
 
-    /** Groups words into short phrases, breaking at pauses and punctuation. */
+    /** Words that sound unfinished at the end of a line. */
+    private val LEANING = ("a an the and or but nor of to in on at for with by from into onto over under about through than like as if so because " +
+        "my your his her our their its this that these those no not very i we you he she they it's i'm is are was were be been am will would can could should has have had do does did").split(' ').toSet()
+
+    /**
+     * Groups words into short phrases. A pause or the end of a sentence always breaks. In between, the split is the one
+     * that reads best: lines of even length that do not end on a word like "the".
+     */
     fun phrases(words: List<Word>, maxWords: Int, maxChars: Int = 26): List<Caption> {
         val out = ArrayList<Caption>()
-        var cur = ArrayList<Word>()
-        fun flush() { if (cur.isNotEmpty()) out += Caption(newId(), cur); cur = ArrayList() }
-        for (w in words) {
-            val p = cur.lastOrNull()
-            val long = cur.sumOf { it.text.length + 1 } + w.text.length > maxChars
-            if (p != null && (cur.size >= maxWords || long || w.startMs - p.endMs > 320 || p.text.last() in ".?!…:;" || (p.text.last() == ',' && cur.size >= 2))) flush()
-            cur.add(w)
+        var from = 0
+        for (i in words.indices) {
+            val next = words.getOrNull(i + 1)
+            if (next == null || next.startMs - words[i].endMs > 320 || words[i].text.last() in ".?!…:;") { out += split(words.subList(from, i + 1), maxWords, maxChars); from = i + 1 }
         }
-        flush()
-        // Never leave one tiny word alone if it can ride with the phrase before it.
-        var i = 1
-        while (i < out.size) {
-            val a = out[i - 1]; val b = out[i]
-            if (b.words.size == 1 && b.text.length <= 3 && a.words.size <= maxWords && b.atMs - a.endMs < 200 && a.text.last() !in ".?!") { out[i - 1] = a.copy(words = a.words + b.words); out.removeAt(i) } else i++
+        return out
+    }
+
+    private fun split(run: List<Word>, maxWords: Int, maxChars: Int): List<Caption> {
+        val n = run.size
+        val target = n / ceil(n / maxWords.toDouble())
+        val best = DoubleArray(n + 1) { if (it == 0) 0.0 else Double.MAX_VALUE }
+        val cut = IntArray(n + 1)
+        for (b in 1..n) {
+            var chars = -1
+            for (a in b - 1 downTo max(0, b - maxWords)) {
+                chars += run[a].text.length + 1
+                if (chars > maxChars && b - a > 1) break
+                var cost = (b - a - target) * (b - a - target)
+                if (b - a == 1 && n > 1) cost += 3
+                if (b < n) { val last = run[b - 1].text; if (last.endsWith(',')) cost -= 2.5 else if (last.lowercase() in LEANING) cost += 2.5 }
+                if (best[a] + cost < best[b]) { best[b] = best[a] + cost; cut[b] = a }
+            }
         }
+        val out = ArrayList<Caption>()
+        var b = n
+        while (b > 0) { out.add(0, Caption(newId(), run.subList(cut[b], b).toList())); b = cut[b] }
         return out
     }
 
@@ -170,6 +191,18 @@ object Speech {
 
     private val FILLERS = setOf("um", "uh", "umm", "uhm", "erm", "hmm", "mm", "mhm", "uh-huh")
     fun isFiller(w: Word) = w.text.lowercase().trim('.', ',', '?', '!') in FILLERS
+
+    /** Takes out um and uh. If one of them opened a sentence, the next word takes over its capital. */
+    fun withoutFillers(words: List<Word>): List<Word> {
+        val out = ArrayList<Word>()
+        var capital = false
+        for (w in words) {
+            if (isFiller(w)) { capital = capital || w.text.first().isUpperCase(); continue }
+            out += if (capital) w.copy(text = w.text.replaceFirstChar { it.uppercase() }) else w
+            capital = false
+        }
+        return out
+    }
 }
 
 object Srt {
