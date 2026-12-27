@@ -62,7 +62,7 @@ class FilePcm(file: File) : Pcm {
 /** Decodes the sound of every file once and keeps the result on disk. Also makes the cleaned and voice-effect versions. */
 class PcmStore(private val ctx: Context, private val cleaner: () -> File?) {
     private val dir = File(ctx.cacheDir, "sound").apply { mkdirs() }
-    private class Entry(val key: String) { @Volatile var pcm: FilePcm? = null; @Volatile var levels: ByteArray? = null; @Volatile var ready = false; @Volatile var failed: String? = null; @Volatile var progress = 0f }
+    private class Entry(val key: String) { @Volatile var pcm: FilePcm? = null; @Volatile var levels: ByteArray? = null; @Volatile var ready = false; @Volatile var failed: String? = null; @Volatile var progress = 0f; @Volatile var stop = false }
     private val entries = ConcurrentHashMap<String, Entry>()
     private val work = ThreadPoolExecutor(2, 2, 5, TimeUnit.SECONDS, LinkedBlockingDeque()) { r -> Thread(r, "sound").apply { priority = Thread.NORM_PRIORITY - 1 } }
     /** Goes up whenever something finished, so waveforms redraw and the mixer looks again. */
@@ -83,6 +83,8 @@ class PcmStore(private val ctx: Context, private val cleaner: () -> File?) {
     /** 0..1 while the cleaned or changed version is being made, null when there is nothing to wait for. */
     fun making(uri: String, sound: Sound): Float? = if (!sound.clean && sound.voice == null) null else made(uri, sound).let { if (it.ready || it.failed != null) null else it.progress }
     fun problem(uri: String, sound: Sound): String? = base(uri).failed ?: if (sound.clean || sound.voice != null) made(uri, sound).failed else null
+    /** Calls off a cleaned version nobody wants any more. */
+    fun stop(uri: String, sound: Sound) { entries[keyOf(uri, sound)]?.takeIf { !it.ready }?.stop = true }
     fun retry(uri: String, sound: Sound) { val k = keyOf(uri, sound); entries[k]?.failed?.let { entries.remove(k) } }
 
     private fun keyOf(uri: String, s: Sound) = hash(uri) + (if (s.clean) "-clean" else "") + (s.voice?.let { "-$it" } ?: "")
@@ -95,14 +97,15 @@ class PcmStore(private val ctx: Context, private val cleaner: () -> File?) {
             Entry(k).also { e ->
                 if (!cached(e)) work.execute {
                     make(e) { sink ->
-                        while (!from.ready) { from.failed?.let { throw IllegalStateException(it) }; Thread.sleep(40) }
+                        while (!from.ready) { from.failed?.let { throw IllegalStateException(it) }; if (e.stop) throw Cancelled(); Thread.sleep(40) }
                         val src = from.pcm!!
                         if (s.voice != null) { var n = 0L; VoiceFx.run(s.voice!!, src) { b, m -> sink(b, m); n += m; e.progress = n.toFloat() / src.frames } }
-                        else { val model = cleaner() ?: throw IllegalStateException("The noise tool is not downloaded yet"); Denoiser(model).use { d -> d.run(src, progress = { p -> e.progress = p; true }, sink = sink) } }
+                        else { val model = cleaner() ?: throw IllegalStateException("The noise tool is not downloaded yet"); Denoiser(model).use { d -> if (!d.run(src, progress = { p -> e.progress = p; !e.stop }, sink = sink)) throw Cancelled() } }
                     }
                 }
             }
-        }
+        // Wanted again before it had stopped.
+        }.also { it.stop = false }
     }
 
     private fun cached(e: Entry): Boolean {
@@ -141,7 +144,8 @@ class PcmStore(private val ctx: Context, private val cleaner: () -> File?) {
                 f.renameTo(File(dir, "${e.key}.pcm"))
                 e.ready = true
                 break
-            } catch (x: Exception) {
+            } catch (x: Cancelled) { f.delete(); entries.remove(e.key, e); return }
+            catch (x: Exception) {
                 Log.w(Renderer.TAG, "sound ${e.key}", x)
                 f.delete()
                 // Android takes decoders away when too many are open. They usually come back within moments.

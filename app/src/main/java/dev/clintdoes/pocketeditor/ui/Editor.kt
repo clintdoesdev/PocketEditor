@@ -425,7 +425,7 @@ class Editor(application: Application) : AndroidViewModel(application) {
 
     val job: Job? get() = app.jobs.all.lastOrNull { it.state == JobState.RUNNING && it.kind != JobKind.EXPORT && it.kind != JobKind.UPDATE }
 
-    fun clean(on: Boolean) { if (!on) heard { it.copy(clean = false) } else with(Tools.CLEAN) { heardUri?.let { u -> app.pcm.retry(u, Sound(clean = true)) }; heard { it.copy(clean = true) } } }
+    fun clean(on: Boolean) { if (!on) { val u = heardUri; heard { it.copy(clean = false) }; if (u != null) app.pcm.stop(u, Sound(clean = true)) } else with(Tools.CLEAN) { heardUri?.let { u -> app.pcm.retry(u, Sound(clean = true)) }; heard { it.copy(clean = true) } } }
 
     fun reverse() {
         val c = clip ?: return

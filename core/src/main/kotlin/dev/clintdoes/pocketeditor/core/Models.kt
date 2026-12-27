@@ -114,7 +114,7 @@ class Denoiser(model: File, threads: Int = 2) : Closeable {
                 val feed = mapOf(names[0] to sp, names[1] to st)
                 // Frame k covers samples centred on k*H. The network answers four hops late, so run on past the end.
                 for (k in 0L..hops + DELAY) {
-                    if (k % 200 == 0L && !progress((k.toFloat() / (hops + DELAY)).coerceAtMost(1f))) return false
+                    if (k % 50 == 0L && !progress((k.toFloat() / (hops + DELAY)).coerceAtMost(1f))) return false
                     src.read((k - 1) * H, W, raw)
                     for (i in 0 until W) { re[i] = (raw[i * 2] + raw[i * 2 + 1]) / 65536f * win[i]; im[i] = 0f }
                     dft.run(re, im, false)
