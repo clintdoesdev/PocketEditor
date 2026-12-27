@@ -144,7 +144,7 @@ private fun size(b: Long) = if (b < 1_000_000) "1 MB" else if (b < 1_000_000_000
         Spacer(Modifier.height(16.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Slab("Share", Modifier.weight(1f), icon = Icons.Share) { ctx.start(Notifier.share(x.uri, type)) }
-            Slab("Watch", icon = Icons.Play, fill = C.Raised, ink = C.Paper) { runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(x.uri, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) }.onFailure { ed.message = "No app on this phone can play it." } }
+            Slab(if (x.soundOnly) "Listen" else "Watch", icon = Icons.Play, fill = C.Raised, ink = C.Paper) { runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(x.uri, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) }.onFailure { ed.message = "No app on this phone can play it." } }
         }
         Spacer(Modifier.height(8.dp))
         Slab("Keep editing", Modifier.fillMaxWidth(), fill = C.Raised, ink = C.Paper) { ed.exporting = false }

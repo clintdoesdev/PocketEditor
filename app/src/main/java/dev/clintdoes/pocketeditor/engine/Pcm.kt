@@ -126,6 +126,8 @@ class PcmStore(private val ctx: Context, private val cleaner: () -> File?) {
                 var told = 0L
                 var buf = ByteBuffer.allocate(0)
                 e.pcm?.done = 0
+                // Cleaning apps empty this folder whenever they like, also while the app is open.
+                dir.mkdirs()
                 FileOutputStream(f).use { out ->
                     val pcm = FilePcm(f)
                     e.pcm = pcm
@@ -139,9 +141,8 @@ class PcmStore(private val ctx: Context, private val cleaner: () -> File?) {
                     }
                 }
                 e.levels = meter.levels
-                File(dir, "${e.key}.lvl").writeBytes(meter.levels)
-                // The open reader keeps working after the rename.
-                f.renameTo(File(dir, "${e.key}.pcm"))
+                // The open reader keeps working after the rename, and also when there is nothing left to rename.
+                runCatching { dir.mkdirs(); File(dir, "${e.key}.lvl").writeBytes(meter.levels); f.renameTo(File(dir, "${e.key}.pcm")) }.onFailure { Log.w(Renderer.TAG, "sound not kept", it) }
                 e.ready = true
                 break
             } catch (x: Cancelled) { f.delete(); entries.remove(e.key, e); return }
@@ -149,8 +150,8 @@ class PcmStore(private val ctx: Context, private val cleaner: () -> File?) {
                 Log.w(Renderer.TAG, "sound ${e.key}", x)
                 f.delete()
                 // Android takes decoders away when too many are open. They usually come back within moments.
-                if (x is IllegalStateException && x.message?.contains("noise tool") != true && ++tries < 4) { Thread.sleep(400L * tries); continue }
-                e.failed = x.message ?: "This sound cannot be read"
+                if (x is IllegalStateException && x.message?.contains("noise tool") != true && ++tries < 6) { Thread.sleep(400L * tries); continue }
+                e.failed = if (x.message.orEmpty().contains("ENOSPC")) "there is not enough free space" else x.message ?: "This sound cannot be read"
                 break
             }
         }

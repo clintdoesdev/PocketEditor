@@ -10,11 +10,17 @@ import java.security.MessageDigest
 
 /** Downloads that can be interrupted and carried on, and that are checked before they are used. */
 object Fetch {
+    /** The server was reached, but did not have what was asked for. */
+    class Answer(val code: Int) : IOException("The server answered $code")
+
+    /** Asks for a page without fetching it. */
+    fun exists(url: String): Boolean = open(url, 0).run { try { requestMethod = "HEAD"; instanceFollowRedirects = false; responseCode in 200..399 } finally { disconnect() } }
+
     fun text(url: String, limit: Int = 200_000): String = open(url, 0).run {
-        try { if (responseCode != 200) throw IOException("The server answered $responseCode"); inputStream.use { s -> val b = ByteArray(limit); var n = 0; while (n < limit) { val r = s.read(b, n, limit - n); if (r < 0) break; n += r }; String(b, 0, n) } } finally { disconnect() }
+        try { if (responseCode != 200) throw Answer(responseCode); inputStream.use { s -> val b = ByteArray(limit); var n = 0; while (n < limit) { val r = s.read(b, n, limit - n); if (r < 0) break; n += r }; String(b, 0, n) } } finally { disconnect() }
     }
 
-    /** [go] gets 0..1 and returns false to stop. The part already downloaded stays for next time. */
+    /** [go] gets 0..1 and returns false to stop. The part already downloaded stays for next time. An empty [sha256] is not checked. */
     fun file(url: String, to: File, sha256: String, size: Long, go: (Float) -> Boolean) {
         if (to.exists() && to.length() == size) return
         to.parentFile!!.mkdirs()
@@ -27,7 +33,7 @@ object Fetch {
                 val c = open(url, had)
                 try {
                     val more = c.responseCode == 206
-                    if (c.responseCode != 200 && !more) throw IOException("The server answered ${c.responseCode}")
+                    if (c.responseCode != 200 && !more) throw Answer(c.responseCode)
                     RandomAccessFile(part, "rw").use { f ->
                         if (more) f.seek(had) else f.setLength(0)
                         val b = ByteArray(64 * 1024)
@@ -36,7 +42,7 @@ object Fetch {
                 } finally { c.disconnect() }
             } catch (e: IOException) { if (part.length() > had) tries = 0; if (++tries > 4) throw e; Thread.sleep(1500L * tries) }
         }
-        if (hash(part) != sha256) { part.delete(); throw IOException("The download was damaged. Please try again.") }
+        if (sha256.isNotEmpty() && hash(part) != sha256) { part.delete(); throw IOException("The download was damaged. Please try again.") }
         to.delete()
         if (!part.renameTo(to)) throw IOException("Not enough room to save the download")
     }

@@ -37,6 +37,9 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         me = this
+        // Screens watch what these hold. Compose misses changes to state that was made in the same moment a screen first
+        // looked at it, so all of it exists before there is a screen.
+        settings; jobs; updates; thumbs; fonts; luts
         notifier.makeChannels()
         scope.launch(Dispatchers.IO) { library; pcm.trim(3L shl 30) }
         updates.schedule()

@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.SystemClock
 import android.util.LruCache
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -22,7 +23,8 @@ import java.util.concurrent.TimeUnit
 class Thumbs(private val ctx: Context) {
     private val memory = object : LruCache<String, Bitmap>(28 * 1024) { override fun sizeOf(k: String, v: Bitmap) = v.byteCount / 1024 }
     private val dir = File(ctx.cacheDir, "thumbs").apply { mkdirs() }
-    private val asked = HashSet<String>()
+    /** What is being made, and until when to leave alone what could not be made. */
+    private val asked = HashMap<String, Long>()
     private val known = HashMap<String, java.util.TreeSet<Long>>()
     private class Task(val key: String, val run: () -> Unit) : Runnable { override fun run() = this.run.invoke() }
     private val queue = object : LinkedBlockingDeque<Runnable>() { override fun offer(e: Runnable) = super.offerFirst(e) }
@@ -39,16 +41,19 @@ class Thumbs(private val ctx: Context) {
         val at = if (m.kind == MediaKind.PHOTO) 0 else (ms / step * step).coerceIn(0, (m.durMs - 1).coerceAtLeast(0))
         val key = "${m.uri}#$at"
         memory.get(key)?.let { return it }
-        if (synchronized(asked) { asked.add(key) }) work.execute(Task(key) {
+        if (wanted(key)) work.execute(Task(key) {
             val b = runCatching { load(m, at) }.getOrNull()
             if (b != null) { memory.put(key, b); synchronized(known) { known.getOrPut(m.uri) { java.util.TreeSet() }.add(at) } }
-            synchronized(asked) { if (b != null) asked.remove(key) }
-            if (b != null) version++
+            // Decoders are sometimes all taken. That passes.
+            synchronized(asked) { if (b != null) asked.remove(key) else asked[key] = SystemClock.uptimeMillis() + 6000 }
+            if (b != null) version++ else readers.get()?.let { runCatching { it.second.release() }; readers.remove() }
         })
         // Something close by is better than a blank while zooming.
         val near = synchronized(known) { known[m.uri]?.let { t -> listOfNotNull(t.floor(at), t.ceiling(at)).minByOrNull { kotlin.math.abs(it - at) } } }
         return near?.let { memory.get("${m.uri}#$it") }
     }
+
+    private fun wanted(key: String) = synchronized(asked) { ((asked[key] ?: 0L) < SystemClock.uptimeMillis()).also { if (it) asked[key] = Long.MAX_VALUE } }
 
     private fun load(m: Media, at: Long): Bitmap? {
         val f = File(folder(m.uri), "$at.jpg")

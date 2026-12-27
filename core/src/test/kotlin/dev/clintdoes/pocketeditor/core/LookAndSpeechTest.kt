@@ -82,6 +82,18 @@ class LookAndSpeechTest {
         for (bad in listOf(f("https://evil.example/x.apk"), f(s = "123"), "{}", "<html>")) try { Release.parse(bad, pre); fail(bad) } catch (_: Exception) {}
     }
 
+    @Test fun releaseWithoutUpdateFileStillWorks() {
+        val pre = "https://github.com/clintdoesdev/PocketEditor/releases/"; val sha = "b".repeat(64)
+        fun f(tag: String = "v1.2.3", name: String = "PocketEditor-1.2.3 (1).apk", url: String = pre + "download/v1.2.3/PocketEditor-1.2.3.1.apk", digest: String = "\"sha256:$sha\"") = """
+            {"url":"x","tag_name":"$tag","draft":false,"body":"Better.\r\n\r\n- Faster export\r\n* New effects\r\n\r\n**Install:** open it","assets":[
+            {"name":"notes.txt","size":120,"digest":null,"browser_download_url":"${pre}download/v1.2.3/notes.txt"},{"name":"$name","size":43000000,"digest":$digest,"browser_download_url":"$url","state":"uploaded"}]}"""
+        val r = Release.fromGitHub(f(), pre)
+        assertEquals(10203, r.versionCode); assertEquals("1.2.3", r.versionName); assertEquals(sha, r.sha256); assertEquals(43_000_000, r.size); assertEquals(listOf("Faster export", "New effects"), r.notes)
+        assertEquals("", Release.fromGitHub(f(digest = "null"), pre).sha256)
+        assertEquals(r, Release.kept(r.keep(), pre)); try { Release.kept(r.keep(), "https://example.com/"); fail() } catch (_: IllegalArgumentException) {}
+        for (bad in listOf(f(tag = "nightly"), f(name = "app.zip"), f(url = "https://evil.example/x.apk"), """{"tag_name":"v1.0.0","assets":[]}""", "<html>")) try { Release.fromGitHub(bad, pre); fail(bad) } catch (_: Exception) {}
+    }
+
     @Test fun filtersAreAllDifferent() {
         val luts = Filters.all.associate { it.id to Grade.bake(Look(filter = it.id))!! }
         assertEquals(Filters.all.size, luts.values.map { it.contentHashCode() }.distinct().size)

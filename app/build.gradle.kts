@@ -26,6 +26,7 @@ android {
         versionName = version
         versionCode = version.split('.').let { (a, b, c) -> a.toInt() * 10000 + b.toInt() * 100 + c.toInt() }
         buildConfigField("String", "FEED", "\"${findProperty("feed") ?: "$repo/releases/latest/download/update.json"}\"")
+        buildConfigField("String", "LATEST", "\"${findProperty("latest") ?: "https://api.github.com/repos/${repo.removePrefix("https://github.com/")}/releases/latest"}\"")
         buildConfigField("String", "DOWNLOADS", "\"${findProperty("downloads") ?: "$repo/releases/"}\"")
         buildConfigField("String", "REPO", "\"$repo\"")
         manifestPlaceholders["cleartext"] = findProperty("feed") != null

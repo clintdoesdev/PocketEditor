@@ -36,6 +36,7 @@ import dev.clintdoes.pocketeditor.work.JobState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
@@ -68,30 +69,51 @@ class Updates(private val app: App) {
         runCatching { WorkManager.getInstance(app).enqueueUniquePeriodicWork("updates", ExistingPeriodicWorkPolicy.UPDATE, w) }.onFailure { Log.w(Renderer.TAG, "schedule", it) }
     }
 
+    /** The newest release if it is newer than this app. */
     private fun fetch(): Release? {
-        val r = Release.parse(Fetch.text(BuildConfig.FEED), BuildConfig.DOWNLOADS)
-        prefs.edit().putLong("checked", System.currentTimeMillis()).apply()
-        return r.takeIf { it.isFor(BuildConfig.VERSION_CODE, Build.VERSION.SDK_INT) }
+        fun newer(r: Release) = r.takeIf { it.isFor(BuildConfig.VERSION_CODE, Build.VERSION.SDK_INT) }
+        val r = try { newer(Release.parse(Fetch.text(BuildConfig.FEED), BuildConfig.DOWNLOADS))?.also { if (!Fetch.exists(it.apk)) throw Fetch.Answer(404) } }
+        catch (e: Exception) {
+            // Without a connection there is no point in asking again.
+            if (e is IOException && e !is Fetch.Answer) throw e
+            // The release came without its small file, or the app in it has another name. GitHub can describe it too.
+            try { newer(Release.fromGitHub(Fetch.text(BuildConfig.LATEST), BuildConfig.DOWNLOADS)) } catch (x: Fetch.Answer) { if (x.code == 404) null else throw x }
+        }
+        prefs.edit().putLong("checked", System.currentTimeMillis()).putString("found", r?.keep()).apply()
+        return r
     }
 
-    fun checkIfDue() { if (System.currentTimeMillis() - prefs.getLong("checked", 0) > 4 * 3600_000L) check() }
+    /** What the last check found, as long as it is still newer than this app. */
+    private fun kept(): Release? = prefs.getString("found", null)?.let { runCatching { Release.kept(it, BuildConfig.DOWNLOADS) }.getOrNull() }?.takeIf { it.isFor(BuildConfig.VERSION_CODE, Build.VERSION.SDK_INT) }
+    private fun offer(r: Release) = if (apk(r).length() == r.size) UpdateState.Ready(r) else UpdateState.Found(r)
 
-    fun check() {
+    /** When the app opens. An update found earlier is on offer straight away, and a failed check says nothing. */
+    fun checkIfDue() {
+        if (state is UpdateState.Idle) kept()?.let { state = offer(it) }
+        if (System.currentTimeMillis() - prefs.getLong("checked", 0) > 4 * 3600_000L) check(byHand = false)
+    }
+
+    fun check(byHand: Boolean = true) {
         if (state is UpdateState.Checking || state is UpdateState.Loading || state is UpdateState.Installing) return
-        state = UpdateState.Checking
+        val before = state
+        if (byHand || before is UpdateState.Idle) state = UpdateState.Checking
+        val during = state
         Thread {
-            set(try { val r = fetch(); if (r == null) { dir.deleteRecursively(); UpdateState.Current } else if (apk(r).length() == r.size) UpdateState.Ready(r) else UpdateState.Found(r) }
-            catch (e: Exception) { Log.i(Renderer.TAG, "update check: ${e.message}"); UpdateState.Failed("Could not check for updates. Look at your connection and try again.", null) })
+            val end = try { val r = fetch(); if (r == null) { dir.deleteRecursively(); UpdateState.Current } else offer(r) }
+            catch (e: Exception) { Log.i(Renderer.TAG, "update check: ${e.message}"); if (byHand) UpdateState.Failed("Could not check for updates. Look at your connection and try again.", null) else before }
+            // The update may have been started in the meantime.
+            main.post { if (state == during) state = end }
         }.start()
     }
 
     /** From the background: fetch quietly on Wi-Fi, then say it is ready. On mobile data just say it exists. */
     suspend fun quietly() = withContext(Dispatchers.IO) {
+        if (state is UpdateState.Loading || state is UpdateState.Installing) return@withContext
         val r = runCatching { fetch() }.getOrNull() ?: return@withContext
         var ready = apk(r).length() == r.size
         val metered = app.getSystemService(ConnectivityManager::class.java).isActiveNetworkMetered
         if (!ready && app.settings.autoUpdate && !metered) ready = runCatching { Fetch.file(r.apk, apk(r), r.sha256, r.size) { true }; verify(r); true }.getOrDefault(false)
-        set(if (ready) UpdateState.Ready(r) else UpdateState.Found(r))
+        main.post { if (state !is UpdateState.Loading && state !is UpdateState.Installing) state = if (ready) UpdateState.Ready(r) else UpdateState.Found(r) }
         if (prefs.getInt("told", 0) != r.versionCode || ready && !prefs.getBoolean("toldReady${r.versionCode}", false)) {
             app.notifier.updateFound(r, ready)
             prefs.edit().putInt("told", r.versionCode).putBoolean("toldReady${r.versionCode}", ready).apply()
@@ -100,7 +122,7 @@ class Updates(private val app: App) {
 
     /** One tap: download if needed, check, install. */
     fun go() {
-        val r = when (val s = state) { is UpdateState.Found -> s.r; is UpdateState.Ready -> s.r; is UpdateState.Failed -> s.r; else -> null } ?: return check()
+        val r = when (val s = state) { is UpdateState.Found -> s.r; is UpdateState.Ready -> s.r; is UpdateState.Failed -> s.r; is UpdateState.Idle -> kept(); else -> null } ?: return check()
         if (apk(r).length() == r.size) { install(r); return }
         state = UpdateState.Loading(r)
         app.jobs.start(JobKind.UPDATE, "", done = { j ->
