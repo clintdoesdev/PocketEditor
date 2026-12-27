@@ -1,0 +1,12 @@
+.gradle/
+.kotlin/
+build/
+local.properties
+.idea/
+*.iml
+captures/
+
+# Signing. These must never be committed: anyone holding them could sign a fake update.
+*.jks
+*.keystore
+keystore.properties
