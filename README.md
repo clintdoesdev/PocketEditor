@@ -88,3 +88,7 @@ To publish a version, raise the number in `app/build.gradle.kts`, describe it in
 - The models run on [ONNX Runtime](https://onnxruntime.ai) by Microsoft (MIT).
 
 Effects, filters, sound effects, text looks and the design are original. Full notices are in [`THIRD_PARTY.md`](THIRD_PARTY.md).
+
+## Licence
+
+Pocket Editor is under the [MIT licence](LICENSE). The fonts, icons, transitions and models named above keep their own licences.
